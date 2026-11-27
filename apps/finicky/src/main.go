@@ -257,6 +257,7 @@ func main() {
 		}, nil
 	}
 
+	window.DidCloseHandler = WindowDidClose
 	window.GetVersionFunc = version.GetCurrentVersion
 
 	window.GetConfigFunc = func() interface{} {
@@ -471,7 +472,6 @@ func ShowConfigWindow() {
 	window.ShowWindow()
 }
 
-//export WindowDidClose
 func WindowDidClose() {
 	windowClosed <- struct{}{}
 }
