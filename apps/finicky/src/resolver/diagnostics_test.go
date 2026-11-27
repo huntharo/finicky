@@ -8,6 +8,9 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/dop251/goja"
 )
 
 func TestResolverTimingAndURLPrivacy(t *testing.T) {
@@ -52,5 +55,54 @@ func TestResolverTimingAndURLPrivacy(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("missing timing summary")
+	}
+}
+
+// Real dispatches now share the VM with HTTP test requests. Keep lock contention
+// separate from JavaScript execution when carrying diagnostics onto that path.
+func TestResolverTimingSeparatesVMWait(t *testing.T) {
+	vm := jsVM(t, `({ defaultBrowser: "Safari" })`)
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	t.Setenv("FINICKY_DIAGNOSTICS", "1")
+
+	locked, release, unlocked := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		_ = vm.Run(func(*goja.Runtime) error {
+			close(locked)
+			<-release
+			return nil
+		})
+		close(unlocked)
+	}()
+	<-locked
+	started, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		trace := diagnostics.Begin("apple_event")
+		close(started)
+		_, err := resolver.ResolveURLWithTrace(vm, "https://example.com/", nil, false, trace)
+		trace.Finish(true, err != nil, false)
+		done <- err
+	}()
+	<-started
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	<-unlocked
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var record struct {
+		Stages map[string]float64 `json:"stages_ms"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(output.Bytes()), &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.Stages["vm_wait"] < 50 {
+		t.Fatalf("VM lock delay missing from wait stage: %v", record.Stages)
+	}
+	if record.Stages["javascript"] >= record.Stages["vm_wait"] {
+		t.Fatalf("VM lock delay attributed to JavaScript: %v", record.Stages)
 	}
 }

@@ -75,7 +75,7 @@ All stage values are milliseconds since the previous boundary:
 | `accessibility_focus`, `accessibility_title`, `accessibility_cleanup` | Focus query, optional title query, cleanup; `native_results` contains numeric AX result codes |
 | `decode`, `queue` | Go input copying/protocol decoding, then channel wait until dequeue |
 | `resolve_setup`, `short_url` | Resolver setup, then shortener detection/network |
-| `rules_prepare`, `javascript`, `result_decode` | JS inputs/cached JSON handlers, config API/matchers/rewrites, output decoding |
+| `rules_prepare`, `vm_wait`, `javascript`, `result_decode` | Cached JSON handlers, shared VM lock wait, JS inputs/config API/matchers/rewrites, output decoding |
 | `resolve_result` | Resolution bookkeeping/fallback/error reporting |
 | `browser_prepare`, `open_start`, `open_wait`, `handoff_result` | Profile/arguments, process start, pipes/process exit, result reporting |
 
