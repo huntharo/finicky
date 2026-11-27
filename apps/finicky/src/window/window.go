@@ -13,6 +13,16 @@ import (
 
 var SaveRulesHandler func(rules.RulesFile)
 
+// DidCloseHandler is set by the application before any window is shown.
+var DidCloseHandler func()
+
+//export WindowDidClose
+func WindowDidClose() {
+	if DidCloseHandler != nil {
+		DidCloseHandler()
+	}
+}
+
 func ShowWindow() {
 	C.ShowWindow()
 }
