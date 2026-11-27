@@ -8,6 +8,7 @@ import (
 
 	"finicky/browser"
 	"finicky/config"
+	"finicky/diagnostics"
 	"finicky/rules"
 	"finicky/shorturl"
 
@@ -49,8 +50,13 @@ func getCachedRules() rules.RulesFile {
 // Always returns a non-nil config. Returns a non-nil error only when JS
 // evaluation failed.
 func ResolveURL(vm *config.VM, urlStr string, opener *OpenerInfo, openInBackground bool) (*browser.BrowserConfig, error) {
+	return ResolveURLWithTrace(vm, urlStr, opener, openInBackground, nil)
+}
+
+// ResolveURLWithTrace records network, rule preparation and JS evaluation separately.
+func ResolveURLWithTrace(vm *config.VM, urlStr string, opener *OpenerInfo, openInBackground bool, trace *diagnostics.Trace) (*browser.BrowserConfig, error) {
 	if vm != nil {
-		cfg, err := evaluateURL(vm, urlStr, opener)
+		cfg, err := evaluateURL(vm, urlStr, opener, trace)
 		if err != nil {
 			return defaultBrowserConfig(urlStr, openInBackground), err
 		}
@@ -67,12 +73,14 @@ func mergeBackground(fromConfig *bool, requested bool) *bool {
 	return &requested
 }
 
-func evaluateURL(vm *config.VM, url string, opener *OpenerInfo) (*browser.BrowserConfig, error) {
+func evaluateURL(vm *config.VM, url string, opener *OpenerInfo, trace *diagnostics.Trace) (*browser.BrowserConfig, error) {
+	trace.Mark("resolve_setup")
 	// Resolve short URLs before taking the VM lock, since it may hit the network.
 	originalURL := url
 	resolvedURL, err := shorturl.ResolveURL(url)
+	trace.Mark("short_url")
 	if err != nil {
-		slog.Info("Failed to resolve short URL", "error", err, "url", url, "using", resolvedURL)
+		slog.Info("Failed to resolve short URL; using available URL")
 	}
 
 	var openerMap map[string]interface{}
@@ -85,7 +93,7 @@ func evaluateURL(vm *config.VM, url string, opener *OpenerInfo) (*browser.Browse
 		if opener.WindowTitle != "" {
 			openerMap["windowTitle"] = opener.WindowTitle
 		}
-		slog.Debug("Setting opener", "name", opener.Name, "bundleId", opener.BundleID, "path", opener.Path, "windowTitle", opener.WindowTitle)
+		slog.Debug("Setting opener", "name", opener.Name, "bundleId", opener.BundleID)
 	} else {
 		slog.Debug("No opener detected")
 	}
@@ -102,12 +110,14 @@ func evaluateURL(vm *config.VM, url string, opener *OpenerInfo) (*browser.Browse
 		evalScript = "finickyConfigAPI.openUrl(url, opener, originalUrl, finalConfig)"
 	}
 
+	trace.Mark("rules_prepare")
 	// The globals below are shared by every evaluation, so setting them and
 	// running the script must happen under one lock; otherwise a concurrent
 	// evaluation (e.g. /api/test-url while a real URL is opening) could swap
 	// in its own url or opener mid-run.
 	var resultJSON interface{}
 	err = vm.Run(func(runtime *goja.Runtime) error {
+		trace.Mark("vm_wait")
 		runtime.Set("originalUrl", originalURL)
 		runtime.Set("url", resolvedURL)
 		if openerMap != nil {
@@ -119,6 +129,7 @@ func evaluateURL(vm *config.VM, url string, opener *OpenerInfo) (*browser.Browse
 			runtime.Set("_jsonHandlers", jsonHandlers)
 		}
 		openResult, err := runtime.RunString(evalScript)
+		trace.Mark("javascript")
 		if err != nil {
 			return fmt.Errorf("failed to evaluate URL in config: %v", err)
 		}
@@ -143,10 +154,11 @@ func evaluateURL(vm *config.VM, url string, opener *OpenerInfo) (*browser.Browse
 		"name", browserResult.Browser.Name,
 		"openInBackground", browserResult.Browser.OpenInBackground,
 		"profile", browserResult.Browser.Profile,
-		"args", browserResult.Browser.Args,
+		"custom_arg_count", len(browserResult.Browser.Args),
 		"appType", browserResult.Browser.AppType,
 	)
 
+	trace.Mark("result_decode")
 	var resultErr error
 	if browserResult.Error != "" {
 		resultErr = fmt.Errorf("%s", browserResult.Error)

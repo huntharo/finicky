@@ -8,10 +8,16 @@ package window
 */
 import "C"
 import (
+	"finicky/diagnostics"
 	"finicky/rules"
 )
 
 var SaveRulesHandler func(rules.RulesFile)
+
+//export RecordWindowLifecycle
+func RecordWindowLifecycle(event *C.char) {
+	diagnostics.Event(C.GoString(event), 0)
+}
 
 func ShowWindow() {
 	C.ShowWindow()

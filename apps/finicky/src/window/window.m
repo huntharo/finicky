@@ -1,5 +1,7 @@
 #import "window.h"
 
+extern void RecordWindowLifecycle(char *event);
+
 static WindowController* windowController = nil;
 
 @implementation WindowController {
@@ -25,6 +27,7 @@ static WindowController* windowController = nil;
 }
 
 - (void)setupWindow {
+    RecordWindowLifecycle("window_setup_started");
     window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 860, 600)
                                        styleMask:NSWindowStyleMaskTitled |
                                                 NSWindowStyleMaskClosable |
@@ -75,16 +78,19 @@ static WindowController* windowController = nil;
                                            object:window];
 
     window.contentView = webView;
+    RecordWindowLifecycle("window_setup_finished");
 }
 
 - (void)showWindow {
     if ([NSThread isMainThread]) {
         [window makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:true];
+        RecordWindowLifecycle("window_ordered_front");
     } else {
         dispatch_async(dispatch_get_main_queue(), ^{
             [window makeKeyAndOrderFront:nil];
             [NSApp activateIgnoringOtherApps:true];
+            RecordWindowLifecycle("window_ordered_front");
         });
     }
 }
